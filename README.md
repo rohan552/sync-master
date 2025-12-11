@@ -10,6 +10,10 @@ A simple tool to copy folders to a TNAS (Network Attached Storage) or any other 
 
 ## Installation
 
+### Download Executable
+For Windows users, you can download the latest standalone executable from the [Releases Page](https://github.com/rohan552/sync-master/releases). No Python installation is required.
+
+### Run from Source
 1. Ensure Python 3.x is installed.
 2. Install dependencies:
    ```bash
