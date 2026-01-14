@@ -34,6 +34,14 @@ class SyncEngine:
                 return False
         return False
 
+    def _ensure_long_path(self, path):
+        if os.name == 'nt' and not path.startswith('\\\\?\\'):
+            if path.startswith('\\\\'):
+                # Network share
+                return '\\\\?\\UNC\\' + path[2:]
+            return '\\\\?\\' + os.path.abspath(path)
+        return path
+
     def scan_source(self, source_path: str):
         """
         Scans source directory to get total file count and size.
@@ -42,8 +50,12 @@ class SyncEngine:
         total_files = 0
         total_bytes = 0
         
-        if not os.path.exists(source_path):
-            raise FileNotFoundError(f"Source path does not exist: {source_path}")
+        # Handle long path for initial check
+        source_path_long = self._ensure_long_path(source_path)
+        if not os.path.exists(source_path_long):
+            # Fallback to original path for error message readability
+            if not os.path.exists(source_path):
+                 raise FileNotFoundError(f"Source path does not exist: {source_path}")
 
         for root, dirs, files in os.walk(source_path):
             if self.stop_requested:
@@ -51,7 +63,8 @@ class SyncEngine:
             for file in files:
                 file_path = os.path.join(root, file)
                 try:
-                    total_bytes += os.path.getsize(file_path)
+                    file_path_long = self._ensure_long_path(file_path)
+                    total_bytes += os.path.getsize(file_path_long)
                     total_files += 1
                 except OSError:
                     pass # Skip unreadable files
@@ -75,8 +88,9 @@ class SyncEngine:
         source_path = os.path.normpath(source_path)
         dest_path = os.path.join(dest_path, os.path.basename(source_path))
         
-        if not os.path.exists(dest_path):
-            os.makedirs(dest_path)
+        dest_path_long = self._ensure_long_path(dest_path)
+        if not os.path.exists(dest_path_long):
+            os.makedirs(dest_path_long)
 
         for root, dirs, files in os.walk(source_path):
             if self.stop_requested:
@@ -84,8 +98,11 @@ class SyncEngine:
             
             rel_path = os.path.relpath(root, source_path)
             dest_dir = os.path.join(dest_path, rel_path)
-            if not os.path.exists(dest_dir):
-                os.makedirs(dest_dir)
+            
+            # Handle long paths for directory creation
+            dest_dir_long = self._ensure_long_path(dest_dir)
+            if not os.path.exists(dest_dir_long):
+                os.makedirs(dest_dir_long)
 
             for file in files:
                 if self.stop_requested:
@@ -93,15 +110,24 @@ class SyncEngine:
                 
                 src_file = os.path.join(root, file)
                 dst_file = os.path.join(dest_dir, file)
-                file_size = os.path.getsize(src_file)
                 
                 try:
+                    src_file_long = self._ensure_long_path(src_file)
+                    dst_file_long = self._ensure_long_path(dst_file)
+
+                    if not os.path.exists(src_file_long):
+                         if progress_callback:
+                            progress_callback('error', {'file': file, 'error': f"File not found (phantom?): {src_file}"})
+                         continue
+
+                    file_size = os.path.getsize(src_file_long)
+                    
                     # Check if skip is needed (simple size/time check)
                     should_skip = False
-                    if os.path.exists(dst_file):
-                        dst_size = os.path.getsize(dst_file)
-                        src_mtime = os.path.getmtime(src_file)
-                        dst_mtime = os.path.getmtime(dst_file)
+                    if os.path.exists(dst_file_long):
+                        dst_size = os.path.getsize(dst_file_long)
+                        src_mtime = os.path.getmtime(src_file_long)
+                        dst_mtime = os.path.getmtime(dst_file_long)
                         # If size matches and dest is newer or same age, skip
                         if dst_size == file_size and dst_mtime >= src_mtime:
                             should_skip = True
@@ -109,12 +135,11 @@ class SyncEngine:
                     if should_skip:
                         if progress_callback:
                             progress_callback('success', {'file': file, 'size': file_size, 'status': 'Skipped'})
-                        # We still count bytes/files for total progress matching? 
-                        # Usually yes, or the bar never finishes.
+                        # We still count bytes/files for total progress matching
                         files_copied += 1
-                        bytes_copied += file_size # Count it as done
+                        bytes_copied += file_size
                     else:
-                        shutil.copy2(src_file, dst_file)
+                        shutil.copy2(src_file_long, dst_file_long)
                         files_copied += 1
                         bytes_copied += file_size
                         if progress_callback:
@@ -125,7 +150,7 @@ class SyncEngine:
                         
                 except Exception as e:
                     if progress_callback:
-                        progress_callback('error', {'file': file, 'error': str(e)})
+                        progress_callback('error', {'file': file, 'error': f"{str(e)} (Path len: {len(src_file)})"})
 
     def stop(self):
         self.stop_requested = True
